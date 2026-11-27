@@ -31,6 +31,34 @@ class TestWorkoutSetPartials:
         )
         assert response.status_code == 200
 
+    def test_edit_set_actual_renders(self, client, sample_workout_with_set):
+        workout_id, set_id = sample_workout_with_set
+        client.post(
+            f"/workouts/sets/{set_id}/complete",
+            data={"actual_weight": 225.0, "actual_reps": 5},
+        )
+        response = client.post(
+            f"/workouts/sets/{set_id}/edit-actual",
+            data={"actual_weight": 230.0, "actual_reps": 4},
+        )
+        assert response.status_code == 200
+
+    def test_uncomplete_set_renders(self, client, sample_workout_with_set):
+        workout_id, set_id = sample_workout_with_set
+        client.post(
+            f"/workouts/sets/{set_id}/complete",
+            data={"actual_weight": 225.0, "actual_reps": 5},
+        )
+        response = client.post(f"/workouts/sets/{set_id}/uncomplete")
+        assert response.status_code == 200
+
+    def test_add_backoff_set_renders(self, client, sample_workout_with_set):
+        workout_id, set_id = sample_workout_with_set
+        response = client.post(
+            f"/workouts/{workout_id}/exercises/SQUAT/add-backoff"
+        )
+        assert response.status_code == 200
+
 
 # --- Paper Partials ---
 

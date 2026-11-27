@@ -1,15 +1,26 @@
+{% macro weight_reps(weight, reps, exercise_type) %}
+{% if exercise_type.value == 'PULL_UP' %}
+    {% if weight %}<span class="font-bold text-lg">+{{ weight|int }}</span><span class="text-gray-500 mr-1">lb</span>{% endif %}
+    <span class="font-bold text-lg">{{ reps }}</span><span class="text-gray-500">reps</span>
+{% else %}
+    <span class="font-bold text-lg">{{ weight|int }}</span>
+    <span class="text-gray-500">lb</span>
+    <span class="text-gray-400 mx-1">x</span>
+    <span class="font-medium">{{ reps }}</span>
+{% endif %}
+{% endmacro %}
+
 <div data-set-id="{{ s.id }}"
-     data-weight="{{ s.target_weight }}"
-     data-reps="{{ s.target_reps }}"
+     data-weight="{{ s.actual_weight if s.completed else s.target_weight }}"
+     data-reps="{{ s.actual_reps if s.completed else s.target_reps }}"
+     data-completed="{{ 'true' if s.completed else 'false' }}"
      class="flex items-center gap-3 p-3 rounded-lg border transition-all select-none
             {% if s.completed %}bg-green-50 border-green-200{% else %}bg-white hover:bg-gray-50{% endif %}"
-     {% if not s.completed %}
      onmousedown="startPress({{ s.id }}, this)"
      onmouseup="cancelPress()"
      onmouseleave="cancelPress()"
      ontouchstart="startPress({{ s.id }}, this)"
-     ontouchend="cancelPress()"
-     {% endif %}>
+     ontouchend="cancelPress()">
 
     <!-- Set Type Badge -->
     <span class="px-2 py-0.5 text-xs rounded font-medium
@@ -21,18 +32,15 @@
 
     <!-- Weight & Reps -->
     <div class="flex-1">
-        <span class="font-bold text-lg">{{ s.target_weight|int }}</span>
-        <span class="text-gray-500">lb</span>
-        <span class="text-gray-400 mx-1">x</span>
-        <span class="font-medium">{{ s.target_reps }}</span>
+        {{ weight_reps(s.target_weight, s.target_reps, s.exercise_type) }}
         {% if s.completed and (s.actual_weight != s.target_weight or s.actual_reps != s.target_reps) %}
         <span class="text-green-600 text-sm ml-2">
-            (did {{ s.actual_weight|int }} x {{ s.actual_reps }})
+            (did {{ weight_reps(s.actual_weight, s.actual_reps, s.exercise_type) }})
         </span>
         {% endif %}
     </div>
 
-    <!-- Complete Button / Check -->
+    <!-- Complete Button / Check + Undo -->
     {% if not s.completed %}
     <button onclick="event.stopPropagation(); quickComplete({{ s.id }}, {{ s.target_weight }}, {{ s.target_reps }})"
             class="p-2 text-green-600 hover:bg-green-100 rounded-full transition-colors">
@@ -41,8 +49,17 @@
         </svg>
     </button>
     {% else %}
-    <svg class="w-6 h-6 text-green-600" fill="currentColor" viewBox="0 0 24 24">
-        <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"></path>
-    </svg>
+    <div class="flex items-center gap-1">
+        <svg class="w-6 h-6 text-green-600" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"></path>
+        </svg>
+        <button onclick="event.stopPropagation(); uncompleteSet({{ s.id }})"
+                title="Undo"
+                class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-full transition-colors">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a5 5 0 015 5v1m-5-10l-5 5 5 5"></path>
+            </svg>
+        </button>
+    </div>
     {% endif %}
 </div>

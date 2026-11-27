@@ -8,7 +8,17 @@
         <h1 class="text-xl font-bold text-gray-900">{{ workout.workout_type.value.replace('_', ' ') }}</h1>
         <p class="text-sm text-gray-500">Started {{ workout.started_at|pacific }}</p>
     </div>
-    <div class="flex gap-2">
+    <div class="flex gap-2 items-center">
+        <button onclick="shareWorkoutSummary()" title="Share summary"
+                class="px-3 py-2 bg-gray-100 text-gray-700 text-sm rounded-lg hover:bg-gray-200 transition-colors flex items-center gap-1">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path>
+            </svg>
+            Share
+        </button>
+        {% if workout.status.value == 'COMPLETED' %}
+        <span class="px-3 py-2 bg-green-100 text-green-800 text-sm rounded-lg font-medium">Completed</span>
+        {% else %}
         <form action="/workouts/{{ workout.id }}/complete" method="POST" class="inline">
             <button type="submit" class="px-4 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors">
                 Finish
@@ -19,6 +29,7 @@
                 Abandon
             </button>
         </form>
+        {% endif %}
     </div>
 </div>
 
@@ -67,6 +78,15 @@
         {% include "partials/workout_set.html" %}
         {% endfor %}
     </div>
+
+    <!-- Add back-off set -->
+    <button onclick="addBackOffSet({{ workout.id }}, '{{ exercise_type.value }}')"
+            class="mt-2 text-sm text-blue-600 hover:text-blue-800 flex items-center gap-1">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+        </svg>
+        Add back-off set
+    </button>
 
     <!-- RIR Input -->
     <div class="mt-3" id="rir-{{ exercise_type.value }}">
@@ -134,12 +154,15 @@ function cancelPress() {
 }
 
 function showEditModal(setId, el) {
-    // Get current values from the element
+    // Get current values from the element (actual values if completed, else target)
     const weight = el.dataset.weight;
     const reps = el.dataset.reps;
+    const completed = el.dataset.completed === 'true';
 
     const modal = document.getElementById('edit-modal');
     modal.dataset.setId = setId;
+    modal.dataset.completed = completed ? 'true' : 'false';
+    document.getElementById('edit-modal-title').textContent = completed ? 'Correct Recorded Set' : 'Edit Set';
     document.getElementById('edit-weight').value = weight;
     document.getElementById('edit-reps').value = reps;
     modal.classList.remove('hidden');
@@ -152,14 +175,22 @@ function closeEditModal() {
 function saveSetEdit() {
     const modal = document.getElementById('edit-modal');
     const setId = modal.dataset.setId;
+    const completed = modal.dataset.completed === 'true';
     const weight = document.getElementById('edit-weight').value;
     const reps = document.getElementById('edit-reps').value;
 
     const formData = new FormData();
-    formData.append('target_weight', weight);
-    formData.append('target_reps', reps);
+    // Completed sets: correct the recorded (actual) values.
+    // Pending sets: edit the planned (target) values, same as before.
+    if (completed) {
+        formData.append('actual_weight', weight);
+        formData.append('actual_reps', reps);
+    } else {
+        formData.append('target_weight', weight);
+        formData.append('target_reps', reps);
+    }
 
-    fetch(`/workouts/sets/${setId}/edit`, {
+    fetch(`/workouts/sets/${setId}/${completed ? 'edit-actual' : 'edit'}`, {
         method: 'POST',
         body: formData
     }).then(r => r.text())
@@ -168,6 +199,45 @@ function saveSetEdit() {
           if (el) el.outerHTML = html;
           closeEditModal();
       });
+}
+
+// Undo a completed set, reverting it back to pending
+function uncompleteSet(setId) {
+    fetch(`/workouts/sets/${setId}/uncomplete`, {
+        method: 'POST'
+    }).then(r => r.text())
+      .then(html => {
+          const el = document.querySelector(`[data-set-id="${setId}"]`);
+          if (el) el.outerHTML = html;
+      });
+}
+
+// Add an extra back-off set for an exercise
+function addBackOffSet(workoutId, exerciseType) {
+    fetch(`/workouts/${workoutId}/exercises/${exerciseType}/add-backoff`, {
+        method: 'POST'
+    }).then(r => r.text())
+      .then(html => {
+          const container = document.getElementById(`sets-${exerciseType}`);
+          if (container) container.insertAdjacentHTML('beforeend', html);
+      });
+}
+
+// Share workout summary via the native share sheet (Muse/ChatGPT/Claude/Notes/...),
+// falling back to clipboard copy where Web Share isn't available.
+function shareWorkoutSummary() {
+    const text = {{ workout_summary_text | tojson }};
+    const title = {{ (workout.workout_type.value.replace('_', ' ') + ' Summary') | tojson }};
+
+    if (navigator.share) {
+        navigator.share({ title, text }).catch(() => {});
+    } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => {
+            alert('Workout summary copied to clipboard. Paste it into Muse, ChatGPT, Claude, or notes.');
+        });
+    } else {
+        alert(text);
+    }
 }
 
 // GPT Chat with streaming
@@ -290,7 +360,7 @@ document.getElementById('gpt-input')?.addEventListener('keypress', function(e) {
 <!-- Edit Modal -->
 <div id="edit-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
     <div class="bg-white rounded-lg p-6 w-80">
-        <h3 class="text-lg font-semibold mb-4">Edit Set</h3>
+        <h3 id="edit-modal-title" class="text-lg font-semibold mb-4">Edit Set</h3>
         <div class="space-y-4">
             <div>
                 <label class="block text-sm text-gray-600 mb-1">Weight (lb)</label>

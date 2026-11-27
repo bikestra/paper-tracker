@@ -1268,6 +1268,107 @@ def update_set(
     return ws
 
 
+def update_set_actual(
+    db: Session,
+    set_id: int,
+    actual_weight: float | None = None,
+    actual_reps: int | None = None,
+    notes: str | None = None,
+    user_id: int = DEFAULT_USER_ID,
+) -> models.WorkoutSet | None:
+    """Correct the recorded weight/reps/notes on an already-completed set."""
+    stmt = (
+        select(models.WorkoutSet)
+        .join(models.Workout)
+        .where(
+            models.WorkoutSet.id == set_id,
+            models.Workout.user_id == user_id,
+        )
+    )
+    ws = db.scalar(stmt)
+    if not ws:
+        return None
+
+    if actual_weight is not None:
+        ws.actual_weight = actual_weight
+    if actual_reps is not None:
+        ws.actual_reps = actual_reps
+    if notes is not None:
+        ws.notes = notes
+    db.commit()
+    db.refresh(ws)
+    return ws
+
+
+def uncomplete_set(
+    db: Session,
+    set_id: int,
+    user_id: int = DEFAULT_USER_ID,
+) -> models.WorkoutSet | None:
+    """Revert a completed set back to pending (undo a mis-tap)."""
+    stmt = (
+        select(models.WorkoutSet)
+        .join(models.Workout)
+        .where(
+            models.WorkoutSet.id == set_id,
+            models.Workout.user_id == user_id,
+        )
+    )
+    ws = db.scalar(stmt)
+    if not ws:
+        return None
+
+    ws.completed = False
+    ws.completed_at = None
+    ws.actual_weight = None
+    ws.actual_reps = None
+    db.commit()
+    db.refresh(ws)
+    return ws
+
+
+def add_back_off_set(
+    db: Session,
+    workout_id: int,
+    exercise_type: models.ExerciseType,
+    user_id: int = DEFAULT_USER_ID,
+) -> models.WorkoutSet | None:
+    """Add an extra back-off set for an exercise mid-workout.
+
+    Defaults the new set's weight/reps from the exercise's existing sets in
+    this workout: prefers the last BACK_OFF set already logged, falling back
+    to the TOP_SET, falling back to the last set overall for that exercise.
+    """
+    workout = get_workout(db, workout_id, user_id)
+    if not workout:
+        return None
+
+    existing = [ws for ws in workout.workout_sets if ws.exercise_type == exercise_type]
+    if not existing:
+        return None
+
+    existing.sort(key=lambda ws: ws.set_number)
+
+    back_offs = [ws for ws in existing if ws.set_type == models.SetType.BACK_OFF]
+    top_sets = [ws for ws in existing if ws.set_type == models.SetType.TOP_SET]
+    template = (
+        back_offs[-1] if back_offs else (top_sets[-1] if top_sets else existing[-1])
+    )
+
+    new_set = models.WorkoutSet(
+        workout_id=workout_id,
+        exercise_type=exercise_type,
+        set_type=models.SetType.BACK_OFF,
+        set_number=existing[-1].set_number + 1,
+        target_weight=template.target_weight,
+        target_reps=template.target_reps,
+    )
+    db.add(new_set)
+    db.commit()
+    db.refresh(new_set)
+    return new_set
+
+
 # --- ExerciseResult CRUD ---
 
 

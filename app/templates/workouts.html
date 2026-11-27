@@ -50,11 +50,18 @@
         <h2 class="text-lg font-semibold text-gray-700">Exercise Progress</h2>
         <div id="range-selector" class="flex rounded-lg border border-gray-200 overflow-hidden text-xs">
             <button type="button" data-range="1m" class="range-btn px-2 py-1 hover:bg-gray-100">1M</button>
+            <button type="button" data-range="2m" class="range-btn px-2 py-1 hover:bg-gray-100 border-l border-gray-200">2M</button>
             <button type="button" data-range="3m" class="range-btn px-2 py-1 hover:bg-gray-100 border-l border-gray-200">3M</button>
             <button type="button" data-range="12m" class="range-btn px-2 py-1 hover:bg-gray-100 border-l border-gray-200">12M</button>
             <button type="button" data-range="all" class="range-btn px-2 py-1 hover:bg-gray-100 border-l border-gray-200">All</button>
         </div>
     </div>
+    <p class="text-xs text-gray-400 mb-3">
+        <span class="inline-flex items-center gap-1"><span class="inline-block w-0 h-0 border-l-[5px] border-r-[5px] border-b-[8px] border-l-transparent border-r-transparent border-b-green-600"></span> ready to add weight (RIR 4+)</span>
+        &nbsp;·&nbsp;
+        <span class="inline-flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 bg-red-600 rotate-45"></span> near max effort (RIR ≤1)</span>
+        &nbsp;·&nbsp; Squat: solid = A-day, dashed = B-day
+    </p>
     <div class="space-y-4">
         {% for ex in exercises %}
         <div class="bg-white border rounded-lg p-4">
@@ -62,7 +69,11 @@
                 <div>
                     <p class="text-sm font-medium text-gray-700">{{ ex.exercise_type.value.replace('_', ' ').title() }}</p>
                     <p class="text-2xl font-bold text-gray-900">
-                        {% if ex.last_top_set_weight %}{{ ex.last_top_set_weight|int }} lb{% else %}--{% endif %}
+                        {% if ex.exercise_type.value == 'PULL_UP' %}
+                            {% if ex.last_top_set_reps %}{{ ex.last_top_set_reps }} reps{% else %}--{% endif %}
+                        {% else %}
+                            {% if ex.last_top_set_weight %}{{ ex.last_top_set_weight|int }} lb{% else %}--{% endif %}
+                        {% endif %}
                     </p>
                     {% if ex.last_rir is not none %}
                     <p class="text-xs text-gray-400">Last RIR: {{ ex.last_rir }}{% if ex.last_rir >= 6 %}+{% endif %}</p>
@@ -122,8 +133,28 @@ const chartColors = {
 };
 
 // Range options, in days-back from today ('all' = no cutoff)
-const rangeDays = { '1m': 30, '3m': 90, '12m': 365, 'all': null };
+const rangeDays = { '1m': 30, '2m': 60, '3m': 90, '12m': 365, 'all': null };
 const charts = {};
+
+// RIR status markers: color AND shape double-encode the signal so it never
+// relies on hue alone (readable regardless of the exercise's own line color).
+const RIR_STATUS = {
+    ready: { color: '#0ca30c', pointStyle: 'triangle', radius: 5 },   // RIR 4+: time to add weight
+    strained: { color: '#d03b3b', pointStyle: 'rectRot', radius: 5 }, // RIR <=1: near max effort
+};
+
+function rirStatus(rir) {
+    if (rir === null || rir === undefined) return null;
+    if (rir >= 4) return RIR_STATUS.ready;
+    if (rir <= 1) return RIR_STATUS.strained;
+    return null;
+}
+
+// PULL_UP is bodyweight - reps (not weight) is the metric that actually
+// progresses, so it drives the headline value and the chart's y-axis.
+function valueFor(h, exerciseType) {
+    return exerciseType === 'PULL_UP' ? (h.reps || 0) : (h.weight || 0);
+}
 
 function filterHistory(history, range) {
     const days = rangeDays[range];
@@ -131,6 +162,22 @@ function filterHistory(history, range) {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - days);
     return history.filter(h => new Date(h.date) >= cutoff);
+}
+
+function tooltipLabel(h) {
+    let label = h.exercise === 'PULL_UP'
+        ? `${h.weight ? '+' + h.weight + 'lb ' : ''}${h.reps} reps`
+        : `${h.weight} lb × ${h.reps}`;
+    if (h.rir !== null && h.rir !== undefined) label += ` (RIR ${h.rir})`;
+    return label;
+}
+
+function pointStylingFor(history) {
+    return {
+        pointStyle: history.map(h => rirStatus(h.rir)?.pointStyle || 'circle'),
+        pointRadius: history.map(h => rirStatus(h.rir)?.radius || 3),
+        pointBackgroundColor: history.map(h => rirStatus(h.rir)?.color || null),
+    };
 }
 
 function renderCharts(range) {
@@ -152,24 +199,44 @@ function renderCharts(range) {
         if (history.length === 0) continue;
 
         const labels = history.map(h => h.date.slice(5)); // MM-DD format
-        const weights = history.map(h => h.weight || 0);
         const colors = chartColors[exerciseType] || { line: 'rgb(107, 114, 128)', fill: 'rgba(107, 114, 128, 0.1)' };
+
+        // If this exercise was done under more than one workout type in the
+        // filtered range (e.g. SQUAT on both A-day and B-day, where B-day is
+        // deliberately lighter), split into one line per workout type instead
+        // of one zigzagging line - otherwise the A/B alternation reads as noise.
+        const workoutTypes = [...new Set(history.map(h => h.workout_type).filter(Boolean))];
+        const pointStyling = pointStylingFor(history);
+
+        let datasets;
+        if (workoutTypes.length > 1) {
+            datasets = workoutTypes.map((wt, i) => ({
+                label: wt === 'WORKOUT_A' ? 'A-day' : 'B-day',
+                data: history.map(h => h.workout_type === wt ? valueFor(h, exerciseType) : null),
+                borderColor: colors.line,
+                backgroundColor: colors.fill,
+                borderWidth: 2,
+                borderDash: i === 0 ? [] : [5, 3],
+                fill: false,
+                tension: 0.3,
+                spanGaps: true,
+                ...pointStyling,
+            }));
+        } else {
+            datasets = [{
+                data: history.map(h => valueFor(h, exerciseType)),
+                borderColor: colors.line,
+                backgroundColor: colors.fill,
+                borderWidth: 2,
+                fill: true,
+                tension: 0.3,
+                ...pointStyling,
+            }];
+        }
 
         charts[exerciseType] = new Chart(canvas, {
             type: 'line',
-            data: {
-                labels: labels,
-                datasets: [{
-                    data: weights,
-                    borderColor: colors.line,
-                    backgroundColor: colors.fill,
-                    borderWidth: 2,
-                    fill: true,
-                    tension: 0.3,
-                    pointRadius: 3,
-                    pointHoverRadius: 5,
-                }]
-            },
+            data: { labels, datasets },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -177,12 +244,7 @@ function renderCharts(range) {
                     legend: { display: false },
                     tooltip: {
                         callbacks: {
-                            label: (ctx) => {
-                                const h = history[ctx.dataIndex];
-                                let label = `${h.weight} lb × ${h.reps}`;
-                                if (h.rir !== null) label += ` (RIR ${h.rir})`;
-                                return label;
-                            }
+                            label: (ctx) => tooltipLabel(history[ctx.dataIndex])
                         }
                     }
                 },
@@ -228,7 +290,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     const savedRange = localStorage.getItem('workoutChartRange');
-    const initialRange = rangeDays.hasOwnProperty(savedRange) ? savedRange : '3m';
+    const initialRange = rangeDays.hasOwnProperty(savedRange) ? savedRange : '2m';
     setActiveRangeButton(initialRange);
     renderCharts(initialRange);
 });

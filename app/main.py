@@ -2602,6 +2602,55 @@ async def stream_coach_chat(
     )
 
 
+def _build_workout_summary_text(
+    workout: models.Workout,
+    sets_by_exercise: dict[models.ExerciseType, list[models.WorkoutSet]],
+    exercise_results: dict[models.ExerciseType, models.ExerciseResult],
+) -> str:
+    """Build a plain-text workout summary for sharing to a notes/chat app."""
+    started = to_pacific(workout.started_at)
+    lines = [
+        f"{workout.workout_type.value.replace('_', ' ').title()} - "
+        f"{started.strftime('%Y-%m-%d %H:%M') if started else ''}",
+        f"Status: {workout.status.value.title()}",
+        "",
+    ]
+
+    def fmt(
+        weight: float | None, reps: int | None, exercise_type: models.ExerciseType
+    ) -> str:
+        if exercise_type == models.ExerciseType.PULL_UP:
+            prefix = f"+{int(weight)}lb " if weight else ""
+            return f"{prefix}{reps} reps"
+        return f"{int(weight) if weight is not None else weight}x{reps}"
+
+    for ex_type, sets in sets_by_exercise.items():
+        lines.append(ex_type.value.replace("_", " ").title())
+        for s in sets:
+            planned = fmt(s.target_weight, s.target_reps, ex_type)
+            if s.completed:
+                done = fmt(s.actual_weight, s.actual_reps, ex_type)
+                if done != planned:
+                    lines.append(f"  {s.set_type.value}: {planned} -> did {done}")
+                else:
+                    lines.append(f"  {s.set_type.value}: {planned} (done)")
+            else:
+                lines.append(f"  {s.set_type.value}: {planned} (not done)")
+
+        result = exercise_results.get(ex_type)
+        if result and result.rir is not None:
+            rir_label = f"{result.rir}+" if result.rir >= 6 else str(result.rir)
+            lines.append(f"  RIR: {rir_label}")
+        if result and result.notes:
+            lines.append(f"  Notes: {result.notes}")
+        lines.append("")
+
+    if workout.notes:
+        lines.append(f"Workout notes: {workout.notes}")
+
+    return "\n".join(lines).strip()
+
+
 @app.get("/workouts/{workout_id}", response_class=HTMLResponse)
 def workout_detail(
     request: Request,
@@ -2633,6 +2682,10 @@ def workout_detail(
         db, user_id=current_user.id, workout_id=workout_id, limit=20
     )
 
+    workout_summary_text = _build_workout_summary_text(
+        workout, sets_by_exercise, exercise_results
+    )
+
     return templates.TemplateResponse(
         "workout_active.html",
         {
@@ -2641,6 +2694,7 @@ def workout_detail(
             "sets_by_exercise": sets_by_exercise,
             "exercise_results": exercise_results,
             "conversations": conversations,
+            "workout_summary_text": workout_summary_text,
             "active_page": "workouts",
         },
     )
@@ -2684,6 +2738,74 @@ def edit_set_route(
     )
     if not ws:
         raise HTTPException(status_code=404, detail="Set not found")
+
+    return templates.TemplateResponse(
+        "partials/workout_set.html",
+        {"request": request, "s": ws},
+    )
+
+
+@app.post("/workouts/sets/{set_id}/edit-actual", response_class=HTMLResponse)
+def edit_set_actual_route(
+    request: Request,
+    set_id: int,
+    actual_weight: Annotated[float | None, Form()] = None,
+    actual_reps: Annotated[int | None, Form()] = None,
+    notes: Annotated[str | None, Form()] = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Correct the recorded weight/reps/notes on an already-completed set."""
+    ws = crud.update_set_actual(
+        db, set_id, actual_weight, actual_reps, notes, user_id=current_user.id
+    )
+    if not ws:
+        raise HTTPException(status_code=404, detail="Set not found")
+
+    return templates.TemplateResponse(
+        "partials/workout_set.html",
+        {"request": request, "s": ws},
+    )
+
+
+@app.post("/workouts/sets/{set_id}/uncomplete", response_class=HTMLResponse)
+def uncomplete_set_route(
+    request: Request,
+    set_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Undo a completed set, reverting it back to pending."""
+    ws = crud.uncomplete_set(db, set_id, user_id=current_user.id)
+    if not ws:
+        raise HTTPException(status_code=404, detail="Set not found")
+
+    return templates.TemplateResponse(
+        "partials/workout_set.html",
+        {"request": request, "s": ws},
+    )
+
+
+@app.post(
+    "/workouts/{workout_id}/exercises/{exercise_type}/add-backoff",
+    response_class=HTMLResponse,
+)
+def add_backoff_set_route(
+    request: Request,
+    workout_id: int,
+    exercise_type: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Add an extra back-off set for an exercise mid-workout."""
+    try:
+        ex_type = models.ExerciseType(exercise_type)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid exercise type")
+
+    ws = crud.add_back_off_set(db, workout_id, ex_type, user_id=current_user.id)
+    if not ws:
+        raise HTTPException(status_code=404, detail="Workout or exercise not found")
 
     return templates.TemplateResponse(
         "partials/workout_set.html",

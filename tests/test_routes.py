@@ -248,3 +248,63 @@ class TestInsightsGenerate:
             assert summary.summary == "Second version."
         finally:
             session.close()
+
+
+class TestWorkoutSetActions:
+    """Tests for undo/edit-actual/add-backoff behavior on workout sets."""
+
+    def test_uncomplete_resets_set_to_pending(self, client, sample_workout_with_set):
+        from app import models
+
+        _, set_id = sample_workout_with_set
+        client.post(
+            f"/workouts/sets/{set_id}/complete",
+            data={"actual_weight": 225.0, "actual_reps": 5},
+        )
+        client.post(f"/workouts/sets/{set_id}/uncomplete")
+
+        session = client._Session()
+        try:
+            ws = session.get(models.WorkoutSet, set_id)
+            assert ws.completed is False
+            assert ws.completed_at is None
+            assert ws.actual_weight is None
+            assert ws.actual_reps is None
+        finally:
+            session.close()
+
+    def test_edit_actual_corrects_recorded_values(self, client, sample_workout_with_set):
+        _, set_id = sample_workout_with_set
+        client.post(
+            f"/workouts/sets/{set_id}/complete",
+            data={"actual_weight": 225.0, "actual_reps": 5},
+        )
+        response = client.post(
+            f"/workouts/sets/{set_id}/edit-actual",
+            data={"actual_weight": 230.0, "actual_reps": 4},
+        )
+        assert response.status_code == 200
+        assert "230" in response.text
+        assert "4" in response.text
+
+    def test_add_backoff_set_copies_top_set_defaults(
+        self, client, sample_workout_with_set
+    ):
+        workout_id, set_id = sample_workout_with_set
+        response = client.post(
+            f"/workouts/{workout_id}/exercises/SQUAT/add-backoff"
+        )
+        assert response.status_code == 200
+        # The fixture's only SQUAT set is a 225x5 TOP_SET - new back-off should
+        # default to the same weight/reps.
+        assert "225" in response.text
+        assert "BO" in response.text
+
+    def test_add_backoff_set_unknown_exercise_returns_404(
+        self, client, sample_workout_with_set
+    ):
+        workout_id, _ = sample_workout_with_set
+        response = client.post(
+            f"/workouts/{workout_id}/exercises/BENCH_PRESS/add-backoff"
+        )
+        assert response.status_code == 404
