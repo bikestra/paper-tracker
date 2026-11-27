@@ -224,11 +224,15 @@ def build_workout_plan_prompt(
 
 async def call_openai(
     messages: list[dict[str, str]],
-    model: str = "gpt-4o",
+    model: str = "gpt-6-astra",
     max_tokens: int = 2000,
-    temperature: float = 0.7,
 ) -> str:
-    """Make an async call to OpenAI API."""
+    """Make an async call to OpenAI API.
+
+    gpt-6-astra (like the rest of the GPT-6 reasoning family) rejects
+    sampling params - no temperature/top_p - and takes max_completion_tokens
+    instead of max_tokens on Chat Completions, so those aren't exposed here.
+    """
     if not OPENAI_API_KEY:
         raise GPTError("OPENAI_API_KEY not configured")
 
@@ -242,10 +246,9 @@ async def call_openai(
             json={
                 "model": model,
                 "messages": messages,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
+                "max_completion_tokens": max_tokens,
             },
-            timeout=60.0,
+            timeout=120.0,
         )
 
         if response.status_code != 200:
@@ -259,11 +262,14 @@ async def call_openai(
 
 async def stream_openai(
     messages: list[dict[str, str]],
-    model: str = "gpt-4o",
+    model: str = "gpt-6-astra",
     max_tokens: int = 2000,
-    temperature: float = 0.7,
 ) -> AsyncGenerator[str, None]:
-    """Stream responses from OpenAI API."""
+    """Stream responses from OpenAI API.
+
+    See call_openai's docstring - no temperature/top_p, max_completion_tokens
+    instead of max_tokens, both required by the GPT-6 reasoning family.
+    """
     if not OPENAI_API_KEY:
         raise GPTError("OPENAI_API_KEY not configured")
 
@@ -278,11 +284,10 @@ async def stream_openai(
             json={
                 "model": model,
                 "messages": messages,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
+                "max_completion_tokens": max_tokens,
                 "stream": True,
             },
-            timeout=120.0,
+            timeout=180.0,
         ) as response:
             if response.status_code != 200:
                 error_text = await response.aread()
