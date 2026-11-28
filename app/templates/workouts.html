@@ -57,7 +57,7 @@
         </div>
     </div>
     <p class="text-xs text-gray-400 mb-3">
-        Rings on each point = RIR (reps in reserve): more rings = easier, time to add weight · fewer rings = near max effort
+        Point size = RIR (reps in reserve): small dot = RIR ≤1 (near max effort) · medium = RIR 2-3 · large/bold = RIR 4+ (easier, time to add weight)
         &nbsp;·&nbsp; Squat: red = A-day, blue = B-day
     </p>
     <div class="space-y-4">
@@ -138,41 +138,37 @@ const DEFAULT_LINE_B = 'rgb(55, 65, 81)'; // fallback 2nd color for any exercise
 const rangeDays = { '1m': 30, '2m': 60, '3m': 90, '12m': 365, 'all': null };
 const charts = {};
 
-// RIR marker: concentric rings, count = RIR value (clamped to 1-5 so RIR 0
-// still renders something, and the "5+" sentinel caps out) - a direct count
-// to read, rather than relying on a color or shape convention.
-const RING_SIZE = 16;
-const ringMarkerCache = {};
-
-function ringMarker(count, color) {
-    const key = `${count}|${color}`;
-    if (ringMarkerCache[key]) return ringMarkerCache[key];
-
-    const dpr = window.devicePixelRatio || 1;
-    const canvas = document.createElement('canvas');
-    canvas.width = RING_SIZE * dpr;
-    canvas.height = RING_SIZE * dpr;
-    canvas.style.width = `${RING_SIZE}px`;
-    canvas.style.height = `${RING_SIZE}px`;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.4;
-
-    const center = RING_SIZE / 2;
-    const maxRadius = RING_SIZE / 2 - 1.5;
-    for (let i = 1; i <= count; i++) {
-        ctx.beginPath();
-        ctx.arc(center, center, maxRadius * i / count, 0, Math.PI * 2);
-        ctx.stroke();
-    }
-
-    ringMarkerCache[key] = canvas;
-    return canvas;
+// RIR marker: 3 size tiers using Chart.js's native 'circle' point style (no
+// custom canvas - a fixed-size custom image ignores devicePixelRatio and the
+// chart's actual point spacing, which is what made the previous ring markers
+// render oversized and overlap on dense/mobile charts). Higher RIR = bigger
+// + bolder-bordered marker ("easier, ready to add weight"); lower RIR = a
+// small dot ("near max effort").
+//
+// Sizes are computed from the chart's own pixel width and point count, not
+// hardcoded, so the largest marker never exceeds a fixed fraction of the
+// actual on-screen gap between points - it can't overlap on any range or
+// screen width, instead of being hand-tuned for one scenario and breaking
+// on denser/narrower ones.
+function rirTiersFor(plotWidthPx, pointCount) {
+    const spacing = pointCount > 1 ? plotWidthPx / (pointCount - 1) : plotWidthPx;
+    // Largest marker caps at 55% of point spacing (a visible gap remains
+    // either side), bounded to stay sane at both ends.
+    const maxDiameter = Math.min(Math.max(spacing * 0.55, 3), 9);
+    const maxRadius = maxDiameter / 2;
+    return {
+        tiers: [
+            { max: 1, radius: maxRadius * 0.35, borderWidth: 1 },      // RIR 0-1: minimal dot
+            { max: 3, radius: maxRadius * 0.65, borderWidth: 1.4 },    // RIR 2-3: small circle
+            { max: Infinity, radius: maxRadius, borderWidth: 2.2 },    // RIR 4+: bigger, thick border
+        ],
+        noRir: { radius: maxRadius * 0.5, borderWidth: 1 },
+    };
 }
 
-function ringCountFor(rir) {
-    return Math.min(Math.max(rir, 1), 5);
+function rirMarkerStyle(rir, tiers) {
+    if (rir === null || rir === undefined) return tiers.noRir;
+    return tiers.tiers.find(t => rir <= t.max);
 }
 
 // PULL_UP is bodyweight - reps (not weight) is the metric that actually
@@ -197,12 +193,13 @@ function tooltipLabel(h) {
     return label;
 }
 
-function pointStylingFor(history, color) {
-    const hasRir = h => h.rir !== null && h.rir !== undefined;
+function pointStylingFor(history, tiers) {
+    const styles = history.map(h => rirMarkerStyle(h.rir, tiers));
     return {
-        pointStyle: history.map(h => hasRir(h) ? ringMarker(ringCountFor(h.rir), color) : 'circle'),
-        pointRadius: history.map(h => hasRir(h) ? RING_SIZE / 2 : 3),
-        pointHoverRadius: history.map(h => hasRir(h) ? RING_SIZE / 2 + 1 : 5),
+        pointStyle: 'circle',
+        pointRadius: styles.map(s => s.radius),
+        pointHoverRadius: styles.map(s => s.radius + 2),
+        pointBorderWidth: styles.map(s => s.borderWidth),
     };
 }
 
@@ -226,6 +223,7 @@ function renderCharts(range) {
 
         const labels = history.map(h => h.date.slice(5)); // MM-DD format
         const colors = chartColors[exerciseType] || { line: 'rgb(107, 114, 128)', fill: 'rgba(107, 114, 128, 0.1)' };
+        const tiers = rirTiersFor(canvas.clientWidth || 300, history.length);
 
         // If this exercise was done under more than one workout type in the
         // filtered range (e.g. SQUAT on both A-day and B-day, where B-day is
@@ -239,7 +237,7 @@ function renderCharts(range) {
                 const lineColor = i === 0 ? colors.line : (colors.lineB || DEFAULT_LINE_B);
                 const fillColor = i === 0 ? colors.fill : (colors.fillB || 'rgba(55, 65, 81, 0.1)');
                 // Points not on this dataset's workout type are null - mask
-                // the whole history so RIR rings only render for this line's
+                // the whole history so RIR markers only size for this line's
                 // own points (a shared history array still drives each one).
                 const maskedHistory = history.map(h => h.workout_type === wt ? h : { rir: null });
                 return {
@@ -247,11 +245,13 @@ function renderCharts(range) {
                     data: history.map(h => h.workout_type === wt ? valueFor(h, exerciseType) : null),
                     borderColor: lineColor,
                     backgroundColor: fillColor,
+                    pointBackgroundColor: lineColor,
+                    pointBorderColor: lineColor,
                     borderWidth: 2,
                     fill: false,
                     tension: 0.3,
                     spanGaps: true,
-                    ...pointStylingFor(maskedHistory, lineColor),
+                    ...pointStylingFor(maskedHistory, tiers),
                 };
             });
         } else {
@@ -259,10 +259,12 @@ function renderCharts(range) {
                 data: history.map(h => valueFor(h, exerciseType)),
                 borderColor: colors.line,
                 backgroundColor: colors.fill,
+                pointBackgroundColor: colors.line,
+                pointBorderColor: colors.line,
                 borderWidth: 2,
                 fill: true,
                 tension: 0.3,
-                ...pointStylingFor(history, colors.line),
+                ...pointStylingFor(history, tiers),
             }];
         }
 
