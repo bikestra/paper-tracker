@@ -57,10 +57,8 @@
         </div>
     </div>
     <p class="text-xs text-gray-400 mb-3">
-        <span class="inline-flex items-center gap-1"><span class="inline-block w-0 h-0 border-l-[5px] border-r-[5px] border-b-[8px] border-l-transparent border-r-transparent border-b-green-600"></span> ready to add weight (RIR 4+)</span>
-        &nbsp;·&nbsp;
-        <span class="inline-flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 bg-red-600 rotate-45"></span> near max effort (RIR ≤1)</span>
-        &nbsp;·&nbsp; Squat: solid = A-day, dashed = B-day
+        Rings on each point = RIR (reps in reserve): more rings = easier, time to add weight · fewer rings = near max effort
+        &nbsp;·&nbsp; Squat: red = A-day, blue = B-day
     </p>
     <div class="space-y-4">
         {% for ex in exercises %}
@@ -122,32 +120,59 @@
 // Exercise history data from server
 const exerciseHistory = {{ exercise_history | tojson | safe }};
 
-// Chart colors by exercise type
+// Chart colors by exercise type. lineB/fillB are used when an exercise shows
+// up under more than one workout type in the same range (currently just
+// SQUAT, A-day vs B-day) - a distinct hue, not just a dash pattern, since a
+// same-color dashed/solid line pair is hard to tell apart in a dense chart.
 const chartColors = {
-    'SQUAT': { line: 'rgb(239, 68, 68)', fill: 'rgba(239, 68, 68, 0.1)' },
+    'SQUAT': { line: 'rgb(239, 68, 68)', fill: 'rgba(239, 68, 68, 0.1)', lineB: 'rgb(37, 99, 235)', fillB: 'rgba(37, 99, 235, 0.1)' },
     'BENCH_PRESS': { line: 'rgb(59, 130, 246)', fill: 'rgba(59, 130, 246, 0.1)' },
     'PENDLAY_ROW': { line: 'rgb(34, 197, 94)', fill: 'rgba(34, 197, 94, 0.1)' },
     'OVERHEAD_PRESS': { line: 'rgb(168, 85, 247)', fill: 'rgba(168, 85, 247, 0.1)' },
     'DEADLIFT': { line: 'rgb(249, 115, 22)', fill: 'rgba(249, 115, 22, 0.1)' },
     'PULL_UP': { line: 'rgb(20, 184, 166)', fill: 'rgba(20, 184, 166, 0.1)' },
 };
+const DEFAULT_LINE_B = 'rgb(55, 65, 81)'; // fallback 2nd color for any exercise without one defined above
 
 // Range options, in days-back from today ('all' = no cutoff)
 const rangeDays = { '1m': 30, '2m': 60, '3m': 90, '12m': 365, 'all': null };
 const charts = {};
 
-// RIR status markers: color AND shape double-encode the signal so it never
-// relies on hue alone (readable regardless of the exercise's own line color).
-const RIR_STATUS = {
-    ready: { color: '#0ca30c', pointStyle: 'triangle', radius: 5 },   // RIR 4+: time to add weight
-    strained: { color: '#d03b3b', pointStyle: 'rectRot', radius: 5 }, // RIR <=1: near max effort
-};
+// RIR marker: concentric rings, count = RIR value (clamped to 1-5 so RIR 0
+// still renders something, and the "5+" sentinel caps out) - a direct count
+// to read, rather than relying on a color or shape convention.
+const RING_SIZE = 16;
+const ringMarkerCache = {};
 
-function rirStatus(rir) {
-    if (rir === null || rir === undefined) return null;
-    if (rir >= 4) return RIR_STATUS.ready;
-    if (rir <= 1) return RIR_STATUS.strained;
-    return null;
+function ringMarker(count, color) {
+    const key = `${count}|${color}`;
+    if (ringMarkerCache[key]) return ringMarkerCache[key];
+
+    const dpr = window.devicePixelRatio || 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = RING_SIZE * dpr;
+    canvas.height = RING_SIZE * dpr;
+    canvas.style.width = `${RING_SIZE}px`;
+    canvas.style.height = `${RING_SIZE}px`;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+
+    const center = RING_SIZE / 2;
+    const maxRadius = RING_SIZE / 2 - 1.5;
+    for (let i = 1; i <= count; i++) {
+        ctx.beginPath();
+        ctx.arc(center, center, maxRadius * i / count, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    ringMarkerCache[key] = canvas;
+    return canvas;
+}
+
+function ringCountFor(rir) {
+    return Math.min(Math.max(rir, 1), 5);
 }
 
 // PULL_UP is bodyweight - reps (not weight) is the metric that actually
@@ -172,11 +197,12 @@ function tooltipLabel(h) {
     return label;
 }
 
-function pointStylingFor(history) {
+function pointStylingFor(history, color) {
+    const hasRir = h => h.rir !== null && h.rir !== undefined;
     return {
-        pointStyle: history.map(h => rirStatus(h.rir)?.pointStyle || 'circle'),
-        pointRadius: history.map(h => rirStatus(h.rir)?.radius || 3),
-        pointBackgroundColor: history.map(h => rirStatus(h.rir)?.color || null),
+        pointStyle: history.map(h => hasRir(h) ? ringMarker(ringCountFor(h.rir), color) : 'circle'),
+        pointRadius: history.map(h => hasRir(h) ? RING_SIZE / 2 : 3),
+        pointHoverRadius: history.map(h => hasRir(h) ? RING_SIZE / 2 + 1 : 5),
     };
 }
 
@@ -206,22 +232,28 @@ function renderCharts(range) {
         // deliberately lighter), split into one line per workout type instead
         // of one zigzagging line - otherwise the A/B alternation reads as noise.
         const workoutTypes = [...new Set(history.map(h => h.workout_type).filter(Boolean))];
-        const pointStyling = pointStylingFor(history);
 
         let datasets;
         if (workoutTypes.length > 1) {
-            datasets = workoutTypes.map((wt, i) => ({
-                label: wt === 'WORKOUT_A' ? 'A-day' : 'B-day',
-                data: history.map(h => h.workout_type === wt ? valueFor(h, exerciseType) : null),
-                borderColor: colors.line,
-                backgroundColor: colors.fill,
-                borderWidth: 2,
-                borderDash: i === 0 ? [] : [5, 3],
-                fill: false,
-                tension: 0.3,
-                spanGaps: true,
-                ...pointStyling,
-            }));
+            datasets = workoutTypes.map((wt, i) => {
+                const lineColor = i === 0 ? colors.line : (colors.lineB || DEFAULT_LINE_B);
+                const fillColor = i === 0 ? colors.fill : (colors.fillB || 'rgba(55, 65, 81, 0.1)');
+                // Points not on this dataset's workout type are null - mask
+                // the whole history so RIR rings only render for this line's
+                // own points (a shared history array still drives each one).
+                const maskedHistory = history.map(h => h.workout_type === wt ? h : { rir: null });
+                return {
+                    label: wt === 'WORKOUT_A' ? 'A-day' : 'B-day',
+                    data: history.map(h => h.workout_type === wt ? valueFor(h, exerciseType) : null),
+                    borderColor: lineColor,
+                    backgroundColor: fillColor,
+                    borderWidth: 2,
+                    fill: false,
+                    tension: 0.3,
+                    spanGaps: true,
+                    ...pointStylingFor(maskedHistory, lineColor),
+                };
+            });
         } else {
             datasets = [{
                 data: history.map(h => valueFor(h, exerciseType)),
@@ -230,7 +262,7 @@ function renderCharts(range) {
                 borderWidth: 2,
                 fill: true,
                 tension: 0.3,
-                ...pointStyling,
+                ...pointStylingFor(history, colors.line),
             }];
         }
 
