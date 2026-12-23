@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/setup-cloud-deploy-tools.sh 2>&1 || true",
+            "timeout": 120,
+            "statusMessage": "Checking for gcloud/cloud-sql-proxy..."
+          }
+        ]
+      }
+    ]
+  }
+}
