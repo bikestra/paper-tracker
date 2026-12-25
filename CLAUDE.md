@@ -127,6 +127,11 @@ gcloud sql users set-password postgres --instance=paper-tracker-db --password="<
 # Connect via Cloud SQL Proxy (for local development)
 cloud-sql-proxy project-f6dcbf1a-1498-4bd2-a78:us-central1:paper-tracker-db
 
+# Same, from a cloud session (after the one-time gcloud auth login described
+# below) - impersonate the scoped deploy service account instead of your own:
+cloud-sql-proxy --impersonate-service-account="$GCP_DEPLOY_SA" \
+  project-f6dcbf1a-1498-4bd2-a78:us-central1:paper-tracker-db
+
 # Run migrations against Cloud SQL (with proxy running on port 5432)
 DATABASE_URL="postgresql+pg8000://postgres:<password>@127.0.0.1:5432/postgres" alembic upgrade head
 ```
@@ -154,6 +159,35 @@ Both paths run the same `scripts/deploy.sh` (committed, holds no secrets):
 - Deploys to Cloud Run with Cloud SQL connection and all required environment variables
 - Fails fast with a clear error if any required secret env var is unset
 - **IMPORTANT:** Edit `deploy.sh` (local, gitignored) to fill in your secrets before first use locally
+
+**GCP auth for cloud sessions:**
+Our GCP org (`yungilbert-org`) has `constraints/iam.disableServiceAccountKeyCreation`
+enforced - no downloadable service account keys, by design. Don't try to
+work around this (e.g. by loosening the org policy); use impersonation
+instead:
+
+- A dedicated, narrowly-scoped service account already exists for this:
+  `paper-tracker-cloud-deploy@project-f6dcbf1a-1498-4bd2-a78.iam.gserviceaccount.com`
+  (`roles/run.admin`, `roles/artifactregistry.writer`,
+  `roles/iam.serviceAccountUser`, `roles/viewer` - nothing broader).
+  `yungilbert@gmail.com` has `roles/iam.serviceAccountTokenCreator` on it,
+  i.e. permission to impersonate it.
+- One-time per fresh cloud sandbox (can't be automated - it's an OAuth flow
+  tied to a real person): `gcloud auth login --no-launch-browser`, open the
+  printed URL on any device, authorize, paste the code back.
+- Then set `GCP_DEPLOY_SA=paper-tracker-cloud-deploy@project-f6dcbf1a-1498-4bd2-a78.iam.gserviceaccount.com`
+  as an env var in the cloud environment's config (not secret - just an
+  identifier). `scripts/deploy.sh` picks it up automatically and adds
+  `--impersonate-service-account` to every gcloud call. Leave it unset
+  locally - local deploys run as your own already-authenticated account,
+  unchanged.
+- For `cloud-sql-proxy` (migrations from a cloud session), pass the same
+  flag explicitly: `cloud-sql-proxy --impersonate-service-account="$GCP_DEPLOY_SA" ...`
+- The `.claude/hooks/setup-cloud-deploy-tools.sh` SessionStart hook checks
+  auth status and prints this guidance automatically if nothing is logged
+  in yet - it never attempts the login itself, and never mutates gcloud's
+  global config (a global `gcloud config set` would silently affect
+  unrelated local sessions too).
 
 **Manual Deploy Commands (if needed):**
 ```bash

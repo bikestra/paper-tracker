@@ -102,6 +102,31 @@ else
     fi
 fi
 
+# --- GCP auth ---
+# Our GCP org disables service-account key creation (a security policy, not
+# something this hook should work around), so there's no downloadable key to
+# hand a fresh sandbox. Instead: a human does a one-time interactive gcloud
+# login (which can't be automated here - it's an OAuth flow tied to a real
+# person), and scripts/deploy.sh / cloud-sql-proxy pick up impersonation of a
+# narrowly-scoped deploy-only service account via the GCP_DEPLOY_SA env var
+# (see CLAUDE.md) - explicitly, per-command, rather than this hook mutating
+# gcloud's global config. A global `gcloud config set` would persist across
+# EVERY future gcloud invocation on the machine this hook runs on, including
+# unrelated local sessions in this same repo - too broad a side effect for a
+# SessionStart hook to have. This section only checks auth status and prints
+# guidance; it never runs the login itself or touches gcloud's config.
+if command -v gcloud >/dev/null 2>&1; then
+    active_account="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -1)"
+    if [ -z "$active_account" ]; then
+        log "WARNING: no active gcloud auth in this sandbox. Before any gcloud/cloud-sql-proxy command will work, run:"
+        log "  gcloud auth login --no-launch-browser"
+        log "  (open the printed URL on any device, authorize, paste the code back here)"
+    else
+        log "gcloud authenticated as $active_account"
+        log "note: set GCP_DEPLOY_SA in this environment's config so scripts/deploy.sh and cloud-sql-proxy impersonate the scoped deploy service account instead of running as $active_account directly (see CLAUDE.md)"
+    fi
+fi
+
 log "reminder: deploy.sh is gitignored and won't exist in a fresh cloud clone. To deploy from here, set DB_PASS, APP_PASSWORD, SESSION_SECRET, and OPENAI_API_KEY as env vars in this cloud environment's configuration, then run: bash scripts/deploy.sh"
 
 exit 0
