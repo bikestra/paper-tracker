@@ -102,6 +102,6 @@ else
     fi
 fi
 
-log "reminder: deploy secrets (DB_PASS, APP_PASSWORD, SESSION_SECRET, OPENAI_API_KEY, CLOUD_SQL_CONNECTION) live in this repo's gitignored deploy.sh locally - a fresh cloud clone won't have them. Set them as env vars in this cloud environment's configuration instead."
+log "reminder: deploy.sh is gitignored and won't exist in a fresh cloud clone. To deploy from here, set DB_PASS, APP_PASSWORD, SESSION_SECRET, and OPENAI_API_KEY as env vars in this cloud environment's configuration, then run: bash scripts/deploy.sh"
 
 exit 0

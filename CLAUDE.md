@@ -133,17 +133,27 @@ DATABASE_URL="postgresql+pg8000://postgres:<password>@127.0.0.1:5432/postgres" a
 
 **Deploy Script (PREFERRED):**
 ```bash
-# Use deploy.sh for deployments - it includes all required env vars
-# This file is gitignored and contains secrets (DATABASE_URL, APP_PASSWORD, SESSION_SECRET)
+# Local: use deploy.sh - it sets secrets as env vars, then delegates to
+# scripts/deploy.sh for the actual deploy logic.
+# This file is gitignored and contains secrets (DB_PASS, APP_PASSWORD, SESSION_SECRET, OPENAI_API_KEY)
 ./deploy.sh
 ```
 
-The `deploy.sh` script:
+```bash
+# Cloud (claude.ai/code): deploy.sh won't exist in a fresh clone (it's
+# gitignored). Set DB_PASS, APP_PASSWORD, SESSION_SECRET, and OPENAI_API_KEY
+# as environment variables in the cloud environment's configuration for this
+# repo, then run the committed script directly - same logic, no secrets in it:
+bash scripts/deploy.sh
+```
+
+Both paths run the same `scripts/deploy.sh` (committed, holds no secrets):
 - Ensures Cloud SQL Client IAM role is granted to the Cloud Run service account
 - Builds the Docker image for linux/amd64
 - Pushes to Artifact Registry
 - Deploys to Cloud Run with Cloud SQL connection and all required environment variables
-- **IMPORTANT:** Edit this file to fill in your secrets before first use
+- Fails fast with a clear error if any required secret env var is unset
+- **IMPORTANT:** Edit `deploy.sh` (local, gitignored) to fill in your secrets before first use locally
 
 **Manual Deploy Commands (if needed):**
 ```bash
