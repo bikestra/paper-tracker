@@ -63,7 +63,8 @@ if command -v cloud-sql-proxy >/dev/null 2>&1; then
 else
     log "installing cloud-sql-proxy..."
     tmp="$(mktemp)"
-    url="https://github.com/GoogleCloudPlatform/cloud-sql-proxy/releases/latest/download/cloud-sql-proxy.linux.amd64"
+    # Releases are published to this bucket, not as GitHub release assets.
+    url="https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.4/cloud-sql-proxy.linux.amd64"
     if curl -fsSL -o "$tmp" "$url"; then
         chmod +x "$tmp"
         if place_binary "$tmp" cloud-sql-proxy; then

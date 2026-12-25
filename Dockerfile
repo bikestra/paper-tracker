@@ -1,18 +1,14 @@
-# Build stage - has build tools for compiling libsql-experimental
+# Build stage - every dependency has a prebuilt cp312 linux/amd64 wheel, so no
+# compiler toolchain is needed (--only-binary fails fast if that ever changes)
 FROM python:3.12-slim AS builder
-
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    curl \
-    cmake \
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV PATH="/root/.cargo/bin:${PATH}"
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# The optional proxy_ca secret lets cloud sessions build behind a TLS-terminating
+# proxy (see scripts/deploy.sh). It is never written into the image.
+RUN --mount=type=secret,id=proxy_ca \
+    if [ -f /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
+    pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
 # Runtime stage - slim image
 FROM python:3.12-slim
