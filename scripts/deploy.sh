@@ -56,28 +56,55 @@ if [ "${#missing[@]}" -gt 0 ]; then
   exit 1
 fi
 
+# Cloud sessions preset CLOUDSDK_AUTH_ACCESS_TOKEN to a "proxy-..." placeholder,
+# which would override the real `gcloud auth login` credentials.
+if [[ "${CLOUDSDK_AUTH_ACCESS_TOKEN:-}" == proxy-* ]]; then
+  unset CLOUDSDK_AUTH_ACCESS_TOKEN
+fi
+
+# Every gcloud call below uses this project, whatever gcloud's default is.
+export CLOUDSDK_CORE_PROJECT="$PROJECT_ID"
+
+# In cloud sessions, outbound HTTPS goes through a proxy on the host's loopback
+# with its own CA. Let the build use both. HTTPS_PROXY is a predefined build arg
+# and the CA is a build secret, so neither ends up in the image.
+DOCKER_BUILD_FLAGS=()
+if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ -n "${HTTPS_PROXY:-}" ]; then
+  DOCKER_BUILD_FLAGS=(--network host --build-arg HTTPS_PROXY)
+  if [ -f "${SSL_CERT_FILE:-}" ]; then
+    DOCKER_BUILD_FLAGS+=(--secret "id=proxy_ca,src=${SSL_CERT_FILE}")
+  fi
+fi
+
 # === ENSURE IAM PERMISSIONS ===
-echo "Ensuring Cloud SQL Client role for Cloud Run service account..."
-PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" "${GCLOUD_IMPERSONATE_FLAG[@]}" --format='value(projectNumber)')
-SERVICE_ACCOUNT="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+# Skipped when impersonating the deploy service account: it intentionally isn't
+# an IAM admin, and the binding only needs to be granted once (by a local deploy).
+if [ -z "${GCP_DEPLOY_SA:-}" ]; then
+  echo "Ensuring Cloud SQL Client role for Cloud Run service account..."
+  PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+  SERVICE_ACCOUNT="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
-# Grant Cloud SQL Client role (idempotent - won't fail if already granted).
-# When impersonating the scoped deploy SA, this is expected to no-op with a
-# permission error instead of a success - that SA intentionally isn't an IAM
-# admin. The binding only needs to exist once; `|| true` means a failure here
-# never blocks the rest of the deploy.
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${SERVICE_ACCOUNT}" \
-  --role="roles/cloudsql.client" \
-  --condition=None \
-  "${GCLOUD_IMPERSONATE_FLAG[@]}" \
-  --quiet > /dev/null 2>&1 || true
+  # Idempotent - won't fail if already granted, and `|| true` means a failure
+  # here never blocks the rest of the deploy.
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:${SERVICE_ACCOUNT}" \
+    --role="roles/cloudsql.client" \
+    --condition=None \
+    --quiet > /dev/null 2>&1 || true
 
-echo "IAM permissions verified."
+  echo "IAM permissions verified."
+fi
 
 # === BUILD & DEPLOY ===
 echo "Building Docker image..."
-docker build --platform linux/amd64 -t "$IMAGE" .
+docker build --platform linux/amd64 ${DOCKER_BUILD_FLAGS[@]+"${DOCKER_BUILD_FLAGS[@]}"} -t "$IMAGE" .
+
+# Log Docker in as the deploy service account (short-lived token). Local deploys
+# keep using their existing docker credentials.
+if [ -n "${GCP_DEPLOY_SA:-}" ]; then
+  gcloud auth print-access-token "${GCLOUD_IMPERSONATE_FLAG[@]}" \
+    | docker login -u oauth2accesstoken --password-stdin "https://${IMAGE%%/*}"
+fi
 
 echo "Pushing to Artifact Registry..."
 docker push "$IMAGE"
