@@ -212,8 +212,13 @@ rotate() {
     die "the app doesn't use Secret Manager yet - run 'setup' first."
   confirm "This replaces all four secrets, restarts the app and logs you out of it."
 
-  local app_password openai_key db_pass session_secret
-  read -r -s -p "New app login password: " app_password; echo
+  local app_password app_password_again openai_key db_pass session_secret
+  while true; do
+    read -r -s -p "New app login password: " app_password; echo
+    read -r -s -p "Same password again: " app_password_again; echo
+    if [ -n "$app_password" ] && [ "$app_password" = "$app_password_again" ]; then break; fi
+    echo "Empty or didn't match, try again."
+  done
   read -r -s -p "New OpenAI API key: " openai_key; echo
   [ -n "$app_password" ] && [ -n "$openai_key" ] || die "both are required, nothing changed."
   db_pass="$(openssl rand -hex 32)"
