@@ -1,0 +1,55 @@
+# Deploys main to Cloud Run after a human approves it.
+#
+# The approval comes from the "production" GitHub environment (required
+# reviewer). Google only issues credentials to this workflow file, on main, in
+# that environment (see scripts/gcp-setup.sh), and they expire on their own.
+# No Google keys or app secrets are stored in GitHub.
+#
+# Does nothing until the repository variable DEPLOY_ENABLED is "true".
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: "pip install --only-binary=:all: -r requirements.txt"
+      - run: pytest tests/ -v -m "not slow"
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/531032889576/locations/global/workloadIdentityPools/github/providers/paper-tracker
+          service_account: paper-tracker-github-deploy@project-f6dcbf1a-1498-4bd2-a78.iam.gserviceaccount.com
+      - run: gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+      - run: bash scripts/deploy.sh

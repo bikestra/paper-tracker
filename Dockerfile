@@ -5,7 +5,7 @@ FROM python:3.12-slim AS builder
 WORKDIR /app
 COPY requirements.txt .
 # The optional proxy_ca secret lets cloud sessions build behind a TLS-terminating
-# proxy (see scripts/deploy.sh). It is never written into the image.
+# proxy (see CLAUDE.md). It is never written into the image.
 RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
     pip install --no-cache-dir --only-binary=:all: -r requirements.txt

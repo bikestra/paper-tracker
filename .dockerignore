@@ -10,3 +10,4 @@ tests/
 .ruff_cache/
 CLAUDE.md
 *.md
+gha-creds-*.json
